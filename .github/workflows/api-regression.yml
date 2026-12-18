@@ -1,0 +1,90 @@
+name: API regression (Newman)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "collection/**"
+      - ".github/workflows/api-regression.yml"
+      - "scripts/**"
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: api-regression-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  newman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Newman
+        run: npm install -g newman newman-reporter-htmlextra
+
+      - name: Run collection
+        id: newman
+        continue-on-error: true
+        run: |
+          mkdir -p reports
+          newman run collection/petstore_crud.postman_collection.json \
+            -e collection/petstore.postman_environment.json \
+            --reporters cli,json,htmlextra \
+            --reporter-json-export reports/newman.json \
+            --reporter-htmlextra-export reports/index.html \
+            --reporter-htmlextra-title "Petstore API regression #${{ github.run_number }}"
+
+      - name: Write job summary
+        if: always()
+        run: node scripts/newman-summary.js reports/newman.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-report-${{ github.run_number }}
+          path: reports/
+
+      - name: Prepare GitHub Pages content
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          mkdir -p site/runs/${{ github.run_number }}
+          cp reports/index.html site/index.html
+          cp reports/index.html site/runs/${{ github.run_number }}/index.html
+          touch site/.nojekyll
+
+      - name: Publish report to gh-pages
+        if: always() && github.event_name != 'pull_request'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: site
+          keep_files: true
+          commit_message: "Report for run #${{ github.run_number }}"
+
+      - name: Add report links to summary
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          base="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          {
+            echo ""
+            echo "**HTML report:** latest $base/ · this run $base/runs/${{ github.run_number }}/"
+            echo "(the link opens a minute or two after the run, once Pages has deployed)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail job if assertions failed
+        if: steps.newman.outcome != 'success'
+        run: |
+          echo "::error::Newman reported failures, see the job summary and the HTML report"
+          exit 1

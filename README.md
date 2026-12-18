@@ -27,3 +27,8 @@ newman run collection/petstore_crud.postman_collection.json \
 ```
 
 Or import both files into Postman and use the Collection Runner.
+
+## CI
+
+- `.github/workflows/api-regression.yml` runs the collection with Newman on every pull request, on pushes to `main` and on demand. The job summary shows a table of passed and failed assertions. Outside pull requests the HTML report is published to the `gh-pages` branch: the latest run at `https://qaengineertest02-eng.github.io/ai-api-testing/`, every run at `/runs/<run number>/`.
+- `.github/workflows/weekly-jira-gate.yml` runs every Monday at 07:17 UTC. It searches Jira for `labels = "api-testing" AND status = "Ready for QA"` and starts the regression only if it finds tickets. It needs three repository secrets: `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`.
