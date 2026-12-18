@@ -34,6 +34,15 @@ jobs:
           for v in JIRA_BASE_URL JIRA_EMAIL JIRA_API_TOKEN; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v is not set"; exit 1; fi
           done
+          base="${JIRA_BASE_URL%/}"
+          # Jira answers anonymous requests with 200 and an empty list, so check the login first.
+          me=$(curl -sS -o me.json -w '%{http_code}' -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
+            -H "Accept: application/json" "$base/rest/api/3/myself")
+          if [ "$me" != "200" ] || [ "$(jq -r '.accountId // empty' me.json)" = "" ]; then
+            echo "::error::Jira login failed (HTTP $me). Check JIRA_BASE_URL (https://<site>.atlassian.net), JIRA_EMAIL and JIRA_API_TOKEN (a classic token without scopes)."
+            exit 1
+          fi
+          echo "Jira login OK"
           body=$(jq -n --arg jql "$JQL" '{jql: $jql, maxResults: 50, fields: ["summary"]}')
           http=$(curl -sS -o jira.json -w '%{http_code}' \
             -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
