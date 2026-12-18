@@ -41,6 +41,10 @@ jobs:
           # Jira answers anonymous requests with 200 and an empty list, so check the login first.
           me=$(curl -sS -o me.json -w '%{http_code}' -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
             -H "Accept: application/json" "$base/rest/api/3/myself")
+          # Non-secret hints for debugging a failed login (no values are printed).
+          echo "base URL is https://*.atlassian.net: $([[ "$base" =~ ^https://[a-z0-9-]+\.atlassian\.net$ ]] && echo yes || echo no)"
+          echo "email looks like an email: $([[ "$JIRA_EMAIL" == *@*.* ]] && echo yes || echo no)"
+          echo "token length: ${#JIRA_API_TOKEN}, starts with ATATT: $([[ "$JIRA_API_TOKEN" == ATATT* ]] && echo yes || echo no)"
           if [ "$me" != "200" ] || [ "$(jq -r '.accountId // empty' me.json)" = "" ]; then
             echo "::error::Jira login failed (HTTP $me). Check JIRA_BASE_URL (https://<site>.atlassian.net), JIRA_EMAIL and JIRA_API_TOKEN (a classic token without scopes)."
             exit 1
