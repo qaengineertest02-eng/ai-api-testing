@@ -1,0 +1,60 @@
+name: Weekly Jira gate
+
+# Once a week, look for Jira tickets labelled "api-testing" in status "Ready for QA".
+# The regression runs only when at least one such ticket exists.
+on:
+  schedule:
+    # Mondays 07:17 UTC = 09:17 Kyiv in winter (10:17 in summer, UTC+3).
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run the regression even if Jira has no matching tickets"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  check-jira:
+    runs-on: ubuntu-latest
+    outputs:
+      count: ${{ steps.jira.outputs.count }}
+    steps:
+      - name: Find tickets ready for API testing
+        id: jira
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JQL: 'labels = "api-testing" AND status = "Ready for QA" ORDER BY created DESC'
+        run: |
+          set -euo pipefail
+          for v in JIRA_BASE_URL JIRA_EMAIL JIRA_API_TOKEN; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v is not set"; exit 1; fi
+          done
+          body=$(jq -n --arg jql "$JQL" '{jql: $jql, maxResults: 50, fields: ["summary"]}')
+          http=$(curl -sS -o jira.json -w '%{http_code}' \
+            -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
+            -H "Accept: application/json" -H "Content-Type: application/json" \
+            -X POST "${JIRA_BASE_URL%/}/rest/api/3/search/jql" -d "$body")
+          if [ "$http" != "200" ]; then
+            echo "::error::Jira returned HTTP $http"; cat jira.json; exit 1
+          fi
+          count=$(jq '.issues | length' jira.json)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Jira gate"
+            echo ""
+            echo "JQL: \`$JQL\`"
+            echo ""
+            echo "Tickets found: **$count**"
+            jq -r --arg base "${JIRA_BASE_URL%/}" '.issues[] | "- [\(.key)](\($base)/browse/\(.key)) \(.fields.summary)"' jira.json
+            if [ "$count" = "0" ]; then echo ""; echo "No tickets ready for QA, regression skipped."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  regression:
+    needs: check-jira
+    if: needs.check-jira.outputs.count != '0' || inputs.force
+    uses: ./.github/workflows/api-regression.yml
