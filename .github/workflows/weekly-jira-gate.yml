@@ -34,7 +34,10 @@ jobs:
           for v in JIRA_BASE_URL JIRA_EMAIL JIRA_API_TOKEN; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v is not set"; exit 1; fi
           done
-          base="${JIRA_BASE_URL%/}"
+          # Tolerate copy-paste mistakes: stray spaces or line breaks, and a full Jira page URL instead of the site root.
+          JIRA_EMAIL=$(printf '%s' "$JIRA_EMAIL" | tr -d '[:space:]')
+          JIRA_API_TOKEN=$(printf '%s' "$JIRA_API_TOKEN" | tr -d '[:space:]')
+          base=$(printf '%s' "$JIRA_BASE_URL" | tr -d '[:space:]' | sed -E 's#^(https?://[^/]+).*#\1#')
           # Jira answers anonymous requests with 200 and an empty list, so check the login first.
           me=$(curl -sS -o me.json -w '%{http_code}' -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
             -H "Accept: application/json" "$base/rest/api/3/myself")
@@ -47,7 +50,7 @@ jobs:
           http=$(curl -sS -o jira.json -w '%{http_code}' \
             -u "$JIRA_EMAIL:$JIRA_API_TOKEN" \
             -H "Accept: application/json" -H "Content-Type: application/json" \
-            -X POST "${JIRA_BASE_URL%/}/rest/api/3/search/jql" -d "$body")
+            -X POST "$base/rest/api/3/search/jql" -d "$body")
           if [ "$http" != "200" ]; then
             echo "::error::Jira returned HTTP $http"; cat jira.json; exit 1
           fi
@@ -59,7 +62,7 @@ jobs:
             echo "JQL: \`$JQL\`"
             echo ""
             echo "Tickets found: **$count**"
-            jq -r --arg base "${JIRA_BASE_URL%/}" '.issues[] | "- [\(.key)](\($base)/browse/\(.key)) \(.fields.summary)"' jira.json
+            jq -r --arg base "$base" '.issues[] | "- [\(.key)](\($base)/browse/\(.key)) \(.fields.summary)"' jira.json
             if [ "$count" = "0" ]; then echo ""; echo "No tickets ready for QA, regression skipped."; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
